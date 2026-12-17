@@ -37,7 +37,9 @@
     max-width: 210mm; margin: 0 auto; padding: 10px 16px;
     display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between;
   }
+  .toolbar-text { flex: 1 1 320px; }
   .toolbar-note { font-size: 12.5px; color: var(--muted); }
+  .save-status { font-size: 11.5px; color: var(--ok); margin-top: 2px; min-height: 15px; }
   .toolbar-note a { color: var(--accent); font-weight: 600; }
   .toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .btn {
@@ -243,9 +245,13 @@
 
 <div class="toolbar no-print">
   <div class="toolbar-inner">
-    <div class="toolbar-note">Bitte fülle das Formular aus und sende es zusammen mit den nummerierten Belegen (Scan oder Foto) an <a href="mailto:tommy@holeoffame.de">tommy@holeoffame.de</a> zur Überweisung. Die Originalbelege gibst du bitte zusätzlich für den Buchhaltungsordner ab.</div>
+    <div class="toolbar-text">
+      <div class="toolbar-note">Bitte fülle das Formular aus und sende es zusammen mit den nummerierten Belegen (Scan oder Foto) an <a href="mailto:tommy@holeoffame.de">tommy@holeoffame.de</a> zur Überweisung. Die Originalbelege gibst du bitte zusätzlich für den Buchhaltungsordner ab.</div>
+      <div class="save-status" id="save-status"></div>
+    </div>
     <div class="toolbar-actions">
       <button type="button" class="btn btn-ghost" id="btn-reset">Zurücksetzen</button>
+      <button type="button" class="btn" id="btn-save" title="Lädt eine Kopie des Formulars mit deinen Eingaben herunter. Zum Weitermachen die Datei einfach wieder öffnen.">Zwischenstand speichern</button>
       <button type="button" class="btn" id="btn-blank">Leeres Formular drucken</button>
       <button type="button" class="btn btn-primary" id="btn-print">Drucken / PDF</button>
     </div>
@@ -507,28 +513,80 @@
     });
   }
 
-  // ---------- Speichern im Browser (ohne Bankdaten) ----------
-  const persistIds = ['name', 'contact', 'street', 'city', 'purpose', 'place'];
-  let saveTimer;
+  // ---------- Zwischenspeichern ----------
+  // 1) automatisch im Browser (ohne Bankdaten, falls mehrere Leute denselben Rechner nutzen)
+  // 2) per Button als eigene Datei, die man später wieder öffnet (mit allen Angaben)
+  const personIds = ['name', 'contact', 'street', 'city', 'purpose', 'place'];
+  const bankIds = ['holder', 'bank', 'iban'];
+  function collect(withBank) {
+    const data = { savedAt: new Date().toISOString(), fields: {}, rows: [] };
+    personIds.concat(withBank ? bankIds : []).forEach(id => data.fields[id] = $('#' + id).value);
+    $$('tr', rowsEl).forEach(tr => data.rows.push({ date: $('.d', tr).value, desc: $('.desc', tr).value, amount: $('.amount', tr).value }));
+    return data;
+  }
+  function apply(data) {
+    if (!data || !data.fields) return false;
+    Object.keys(data.fields).forEach(id => { const el = $('#' + id); if (el && data.fields[id] != null) el.value = data.fields[id]; });
+    rowsEl.innerHTML = '';
+    (data.rows && data.rows.length ? data.rows : [{}]).forEach(r => createRow(r));
+    $('#iban').value = ibanFormat($('#iban').value);
+    return true;
+  }
+  const timeFmt = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const dateTimeFmt = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  function setStatus(text) { $('#save-status').textContent = text; }
+
+  let saveTimer, ready = false;
   function save() {
+    if (!ready) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       try {
-        const data = { fields: {}, rows: [] };
-        persistIds.forEach(id => data.fields[id] = $('#' + id).value);
-        $$('tr', rowsEl).forEach(tr => data.rows.push({ date: $('.d', tr).value, desc: $('.desc', tr).value, amount: $('.amount', tr).value }));
-        localStorage.setItem(STORE, JSON.stringify(data));
-      } catch (e) { /* Speicher nicht verfügbar */ }
-    }, 300);
+        localStorage.setItem(STORE, JSON.stringify(collect(false)));
+        setStatus('Automatisch gespeichert um ' + timeFmt.format(new Date()) + ' Uhr');
+      } catch (e) { setStatus('Automatisches Speichern ist hier nicht möglich – nutze „Zwischenstand speichern“.'); }
+    }, 400);
   }
-  function load() {
+  function loadEmbedded() {
+    const el = document.getElementById('saved-data');
+    if (!el) return false;
     try {
-      const data = JSON.parse(localStorage.getItem(STORE) || 'null');
-      if (!data) return false;
-      persistIds.forEach(id => { if (data.fields && data.fields[id] != null) $('#' + id).value = data.fields[id]; });
-      (data.rows && data.rows.length ? data.rows : [{}]).forEach(r => createRow(r));
+      const data = JSON.parse(el.textContent);
+      if (!apply(data)) return false;
+      setStatus('Zwischenstand vom ' + dateTimeFmt.format(new Date(data.savedAt)) + ' Uhr geladen');
       return true;
     } catch (e) { return false; }
+  }
+  function loadLocal() {
+    try {
+      const data = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (!apply(data)) return false;
+      setStatus('Letzte Eingaben wiederhergestellt');
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // Speichert eine Kopie dieses Formulars mit allen Eingaben als HTML-Datei
+  function downloadSnapshot() {
+    const data = collect(true);
+    const clone = document.documentElement.cloneNode(true);
+    clone.querySelector('#rows').innerHTML = '';
+    clone.querySelector('#blank-rows').innerHTML = '';
+    clone.querySelector('body').classList.remove('blank');
+    const old = clone.querySelector('#saved-data'); if (old) old.remove();
+    const tag = document.createElement('script');
+    tag.type = 'application/json'; tag.id = 'saved-data';
+    tag.textContent = JSON.stringify(data).replace(/</g, '\\u003c');
+    clone.querySelector('head').appendChild(tag);
+    const html = '<!DOCTYPE html>\n' + clone.outerHTML;
+    const name = ($('#name').value.trim() || 'Entwurf').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40);
+    const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    a.download = `Auslagenerstattung ${name} ${stamp}.html`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    setStatus('Zwischenstand als Datei gespeichert um ' + timeFmt.format(d) + ' Uhr');
   }
 
   // ---------- Dialog ----------
@@ -626,9 +684,12 @@
   $('#iban').addEventListener('blur', e => { e.target.value = ibanFormat(e.target.value); update(); });
 
   // ---------- Start ----------
-  if (!load()) createRow();
+  if (!loadEmbedded() && !loadLocal()) createRow();
   $('#date').value = today();
   update();
+  ready = true;
+
+  $('#btn-save').addEventListener('click', () => { update(); downloadSnapshot(); });
 })();
 </script>
 </body>
