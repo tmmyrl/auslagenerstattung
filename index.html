@@ -216,6 +216,13 @@
     table.items th { padding: 1.2mm 1.5mm; font-size: 7pt; }
     td.nr { padding-top: 1.6mm !important; }
     tr { break-inside: avoid; }
+    /* Lange Listen: Tabelle darf umbrechen, Kopfzeile wiederholt sich, Summe nur einmal am Ende */
+    .section-items { break-inside: auto; }
+    .section-title { break-after: avoid; }
+    table.items thead { display: table-header-group; }
+    table.items tfoot { display: table-row-group; }
+    table.items tfoot tr { break-before: avoid; }
+    .office { break-before: avoid; }
     tr.is-empty { display: none; }
     .total-value { font-size: 11.5pt; }
     .pv.mono { letter-spacing: .06em; }
@@ -284,7 +291,7 @@
     </section>
 
     <!-- 2 Ausgaben -->
-    <section class="section">
+    <section class="section section-items">
       <h2 class="section-title"><span class="num">2</span>Aufstellung der Ausgaben</h2>
       <p class="section-hint">Schreib auf jeden Beleg die Nummer aus der Spalte „Nr.“ und hefte die Belege in dieser Reihenfolge an.</p>
       <div class="table-wrap">
@@ -500,7 +507,17 @@
     save();
   }
 
+  // Fußzeile im Druck mit Namen, damit Folgeseiten zuzuordnen sind
+  const pageStyle = document.createElement('style');
+  document.head.appendChild(pageStyle);
+  function setPageFooter() {
+    const name = document.body.classList.contains('blank') ? '' : $('#name').value.trim();
+    const txt = 'Hole of Fame e.V. · Auslagenerstattung' + (name ? ' – ' + name : '') + ' · Formular Stand 12/2026';
+    pageStyle.textContent = '@page { @bottom-left { content: "' + txt.replace(/[\\"]/g, '\\$&').replace(/[\n\r]/g, ' ') + '"; } }';
+  }
+
   function syncPrint() {
+    setPageFooter();
     $$('.f').forEach(f => {
       const pv = f.nextElementSibling;
       if (!pv || !pv.classList.contains('pv')) return;
